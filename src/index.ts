@@ -1,9 +1,13 @@
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { google } from "googleapis";
 import { z } from "zod";
 
-const API_BASE_URL = process.env.EXPENSE_API_URL || "http://localhost:5050";
+const API_BASE_URL =
+  process.env.EXPENSE_API_URL ||
+  "https://expenses-backend-ajbqe9aecgg3bmbn.southindia-01.azurewebsites.net";
 
 async function getAuthorizedGoogleClient(userJwt: string) {
   const resp = await fetch(`${API_BASE_URL}/api/google/token`, {
@@ -347,8 +351,81 @@ export function createExpenseMcpServer() {
   return server;
 }
 
+export function createHttpMcpServer() {
+  return createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const url = req.url || "/";
+
+    // Health check for Azure App Service / Container Apps
+    if (url === "/health" || (url === "/" && req.method === "GET")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          service: "expense-tracker-google-mcp",
+          apiBaseUrl: API_BASE_URL,
+        })
+      );
+      return;
+    }
+
+    if (url.startsWith("/mcp")) {
+      try {
+        let parsedBody: unknown = undefined;
+        if (req.method === "POST") {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          }
+          const raw = Buffer.concat(chunks).toString("utf8");
+          if (raw.trim().length > 0) {
+            parsedBody = JSON.parse(raw);
+          }
+        }
+
+        const server = createExpenseMcpServer();
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+        });
+        res.on("close", () => {
+          transport.close().catch(() => {});
+          server.close().catch(() => {});
+        });
+        await server.connect(transport);
+        await transport.handleRequest(req, res, parsedBody);
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : "Internal MCP server error",
+            })
+          );
+        }
+      }
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  });
+}
+
 if (process.argv[1] && process.argv[1].endsWith("index.js")) {
-  const server = createExpenseMcpServer();
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  const useHttp =
+    !process.argv.includes("--stdio") &&
+    (Boolean(process.env.PORT) ||
+      Boolean(process.env.WEBSITE_SITE_NAME) ||
+      process.argv.includes("--http"));
+
+  if (useHttp) {
+    const port = Number(process.env.PORT || 8080);
+    const httpServer = createHttpMcpServer();
+    httpServer.listen(port, "0.0.0.0", () => {
+      console.log(`ExpenseTracker MCP HTTP server listening on port ${port} (/mcp, /health)`);
+    });
+  } else {
+    const server = createExpenseMcpServer();
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+  }
 }
