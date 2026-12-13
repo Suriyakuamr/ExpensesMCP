@@ -1,0 +1,21 @@
+{
+  "name": "expense-tracker-google-mcp",
+  "version": "1.0.0",
+  "description": "MCP Server for authorized Google Drive, Sheets, and Slides integration with Personal Expense Tracker",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "node --test dist/test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.11.0",
+    "googleapis": "^144.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
